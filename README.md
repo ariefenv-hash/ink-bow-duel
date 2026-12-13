@@ -14,10 +14,39 @@
 
 重新抓取：在 Actions 里手动运行 **Mirror public game site** 即可。
 
+## 主题层（贯穿实验田 M3 真源）
+
+镜像一律按 AOSP `android-17.0.0_r1` 为基准，官方 Web 版仅作旁证。主题层随 `main` 版本化，
+抓取脚本在每次生成 `site/` 后自动注入（见 `mirror_site.py` 的 `inject_theme()`），
+因此**重新抓取不会冲掉主题功能**。
+
+| 文件 | 来源 |
+|---|---|
+| `theme/m3e-core.js` | `md3e-try` 的 `drop-in/aosp/dynamicColor.ts` + `monetStyleSpec.ts`（HCT / 10 变体 / A17 ThemePicker 四色预览），编译为 IIFE 全局 `M3ECore` |
+| `theme/inkbow-theme.js` | 面板与贯穿层；图片取色链路取自 `sandtrix-vite` 的 `src/theme/imagePalette.ts` |
+| `favicon.svg` | 本地水墨弓矢图标，替代原外链 `z-cdn.chatglm.cn` |
+
+用法：页面左下「◐ 主题」打开面板。
+
+- **配色方案**：10 个 MCU 变体（柔和/鲜活/表现/清冽/单色/彩虹/保真/内容/果盘/CMF）+「水墨原色」恢复默认
+- **明暗**：跟随系统 / 浅色 / 深色
+- **从图片取色**：点选或拖入图片，仅本地 canvas 解析（72×72 降采样、HSV 量化直方图打分），
+  产出候选种子；点任意种子即以 HCT 派生整套 M3 角色，不上传任何图片
+- **三色拼盘预览**：A17 `ColorOptionIconView` 四象限，`c0==c1` 合并上半圆，逐值取自 `buildSchemePreviewColors`
+- 派生角色映射到 iframe 内 19 个水墨 CSS 变量（墨分五色 / 宣纸 / 朱砂 / 藤黄 / 竹青），
+  并覆盖少量硬编码纸面底色；壳页背景与 `theme-color` 同步。偏好存 `localStorage`
+
+## 质量检查与修复
+
+- 本地化外链 favicon，`_mirror.json` 的 `external` 归零（原先 5 条中 4 条是 RSC 载荷里的 URL 样例文本，抓取器已加扩展名过滤）
+- 壳页 `lang="en"` → `zh-CN`；补 `meta[name=theme-color]` 并随主题更新
+- 主题面板扁平态：无渐变、无重阴影，键盘焦点环与 `aria-pressed` 齐备
+- 原 24 个镜像文件与 2.4MB 单文件游戏本体**一字未动**，主题层全部是加法
+
 ## 镜像状态
 
 - GitHub Pages 已启用：<https://ariefenv-hash.github.io/ink-bow-duel/>
-- 本地化内容：24 个文件（壳页 + iframe 内单文件游戏本体 + Next.js 静态资源与字体）；零同源资源缺失。
+- 本地化内容：24 个文件（壳页 + iframe 内单文件游戏本体 + Next.js 静态资源与字体）+ 3 个主题层文件；零同源资源缺失。
 - 源站子资源需要带原链接的 `sharecode` 才不会 403，抓取器已自动附加，
   因此镜像里不再依赖任何联网参数即可离线运行。
 - `gh-pages` 根目录含 `.nojekyll`，避免 Jekyll 忽略 `_next/` 等下划线目录。

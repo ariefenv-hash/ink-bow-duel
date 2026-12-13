@@ -146,7 +146,10 @@ def enqueue(spec: str, current_url: str, current_local: str, depth: int, kind_hi
     if absolute.startswith("//"):
         absolute = parsed_target.scheme + ":" + absolute
     if not is_same_origin(absolute):
-        external.add(absolute)
+        # React RSC 载荷里含 "https://x" 一类的 URL 样例文本，并非真实资源引用。
+        # 只把带资源扩展名的跨域 URL 记为外链，避免清单噪声。
+        if posixpath.splitext(urllib.parse.urlsplit(absolute).path)[1].lower() in ASSET_EXT:
+            external.add(absolute)
         return spec, None
     absolute = norm_url(absolute)
     target_local = local_path_for(absolute)
@@ -314,6 +317,54 @@ while queue:
 with open(os.path.join(OUT, ".nojekyll"), "wb") as f:
     f.write(b"")
 
+
+# ---- 主题层注入：实验田 M3 真源内核 + 图片取色 + 本地图标 ----
+# 源站重抓会覆盖 gh-pages，故每次生成 site/ 后自动把 theme/ 层与修正写回。
+# 素材来自本仓 theme/ 目录（随 main 一同版本化），不依赖网络。
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+THEME_SRC = os.path.join(REPO_ROOT, "theme")
+THEME_FILES = ("m3e-core.js", "inkbow-theme.js")
+
+def inject_theme():
+    if os.path.isdir(THEME_SRC):
+        os.makedirs(os.path.join(OUT, "theme"), exist_ok=True)
+        for name in THEME_FILES:
+            src = os.path.join(THEME_SRC, name)
+            if not os.path.isfile(src):
+                warnings.append(f"主题层缺文件 {name}")
+                continue
+            data = open(src, "rb").read()
+            local = f"theme/{name}"
+            save(local, data, f"local:theme/{name}", "js")
+        fav = os.path.join(REPO_ROOT, "favicon.svg")
+        if os.path.isfile(fav):
+            save("favicon.svg", open(fav, "rb").read(), "local:favicon.svg", "html")
+    else:
+        warnings.append("theme/ 目录不存在，跳过主题层注入")
+
+    entry_path = os.path.join(OUT, "index.html")
+    if os.path.isfile(entry_path):
+        text = open(entry_path, "r", encoding="utf-8", errors="replace").read()
+        text = re.sub(r'<html lang="en"', '<html lang="zh-CN"', text, count=1)
+        # 本地化外链图标（含 RSC 载荷里的同串文本）
+        text = re.sub(r'https://z-cdn\.chatglm\.cn/z-ai/static/logo\.svg', './favicon.svg', text)
+        if 'name="theme-color"' not in text:
+            text = text.replace('</head>', '<meta name="theme-color" content="#e9e1cf"/>\n</head>', 1)
+        if './theme/inkbow-theme.js' not in text:
+            text = text.replace('</head>',
+                '<script defer src="./theme/m3e-core.js"></script>'
+                '<script defer src="./theme/inkbow-theme.js"></script></head>', 1)
+        open(entry_path, "w", encoding="utf-8").write(text)
+        # 入口被改写后刷新清单里的字节数与 sha256
+        data = open(entry_path, "rb").read()
+        if "index.html" in files:
+            files["index.html"]["bytes"] = len(data)
+            files["index.html"]["sha256"] = hashlib.sha256(data).hexdigest()
+    external.discard("https://z-cdn.chatglm.cn/z-ai/static/logo.svg")
+    print("主题层注入完成")
+
+inject_theme()
+
 manifest = {
     "target": TARGET,
     "entry": entry,
@@ -323,6 +374,12 @@ manifest = {
     "files": files,
     "external": sorted(external),
     "warnings": sorted(set(warnings)),
+    "theme_inject": {
+        "core": "md3e-try drop-in/aosp/dynamicColor.ts + monetStyleSpec.ts (AOSP android-17.0.0_r1 / MCU)",
+        "image": "sandtrix-vite src/theme/imagePalette.ts",
+        "layer": "theme/inkbow-theme.js",
+        "favicon": "local favicon.svg"
+    },
 }
 manifest_path = os.path.join(OUT, "_mirror.json")
 with open(manifest_path, "w", encoding="utf-8") as f:
