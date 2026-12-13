@@ -348,8 +348,18 @@ def inject_theme():
         text = re.sub(r'<html lang="en"', '<html lang="zh-CN"', text, count=1)
         # 本地化外链图标（含 RSC 载荷里的同串文本）
         text = re.sub(r'https://z-cdn\.chatglm\.cn/z-ai/static/logo\.svg', './favicon.svg', text)
+        # 首屏兜底：月白黛青默认配置色的月白纸面，避免 apply() 接管前闪一下原作奶油色
+        text = re.sub(r'content="#e9e1cf"', 'content="#D6ECF0"', text)
+        # 壳页自带「全屏」按钮的暖米白渐变也做首屏兜底，apply() 随后用派生色接管
+        text = re.sub(r'(<button type="button" aria-label="进入全屏"[^>]*?style=")([^"]*)(")',
+                      lambda mm: mm.group(1) + mm.group(2)
+                                + ';background:#E9F1F6;color:#252826;box-shadow:none' + mm.group(3),
+                      text, count=1)
+        if 'style="background:#D6ECF0"' not in text:
+            text = re.sub(r'(<div class="fixed inset-0 overflow-hidden bg-\[#e9e1cf\]")',
+                          r'\1 style="background:#D6ECF0"', text, count=1)
         if 'name="theme-color"' not in text:
-            text = text.replace('</head>', '<meta name="theme-color" content="#e9e1cf"/>\n</head>', 1)
+            text = text.replace('</head>', '<meta name="theme-color" content="#D6ECF0"/>\n</head>', 1)
         if './theme/inkbow-theme.js' not in text:
             text = text.replace('</head>',
                 '<script defer src="./theme/m3e-core.js"></script>'
