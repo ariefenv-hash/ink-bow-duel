@@ -2,7 +2,11 @@
  * 内核 theme/m3e-core.js 逐值取自实验田 md3e-try 的 drop-in/aosp 真源
  * (dynamicColor.ts / monetStyleSpec.ts, AOSP android-17.0.0_r1 + MCU)
  * 与 sandtrix-vite 的 src/theme/imagePalette.ts（图片取色分析）。
- * 本层负责：主题面板、上传图片取色、把派生 M3 角色贯穿进 iframe 内水墨变量。
+ * 本层负责：主题面板、上传图片取色、把派生 M3 角色贯穿进 iframe 内水墨变量、
+ * 以及把游戏原有设置（音量 / 静音 / 画质 / 横屏）代理收纳进同一面板。
+ * 【融合口径】只代理驱动 iframe 内已有控件，不复制控件逻辑、不新增存储键、
+ * 不引入 M3 switch / slider 组件（守「墨弓例外」）、不改 2.4MB 游戏本体；
+ * 同源 storage 事件做反向同步，保证面板与游戏内操作双向一致。
  *
  * 【口径】「月白黛青」只是默认配置色（默认种子 #334A4D + 柔和方案 + 跟随系统），
  * 不是一套锁定的静态色板。所有角色一律由 buildM3Theme(seed, variant, dark) 真源管线派生；
@@ -77,7 +81,10 @@
     '.ib-preview svg{width:44px;height:44px;flex:none;border-radius:50%}',
     '.ib-meta{font-size:11px;line-height:1.6;color:var(--ib-muted);letter-spacing:.04em}',
     '.ib-status{font-size:11px;line-height:1.5;color:var(--ib-muted);min-height:1.5em;margin:0}',
-    '.ib-foot{margin-top:12px;padding-top:12px;border-top:1px solid var(--ib-line);font-size:10px;color:var(--ib-muted);letter-spacing:.06em}'
+    '.ib-foot{margin-top:12px;padding-top:12px;border-top:1px solid var(--ib-line);font-size:10px;color:var(--ib-muted);letter-spacing:.06em}',
+    '.ib-game-val{font-size:12px;color:var(--ib-muted);align-self:center;letter-spacing:.06em;',
+    ' min-width:3.4em;text-align:center}',
+    '.ib-sec-game{margin-top:4px;padding-top:12px;border-top:1px solid var(--ib-line)}'
   ].join('\n');
 
   /* 面板外壳也用同一套派生 tokens：上传图片后面板与游戏一起换，不出现"面板固定、游戏变了" */
@@ -114,6 +121,10 @@
       '<label class="ib-drop" id="ib-drop">点选或拖入图片 · 仅本地解析<input type="file" accept="image/*" aria-label="上传图片取色"></label>',
       '<div class="ib-row" id="ib-seeds" role="group" aria-label="图片候选种子"></div>',
       '<p class="ib-status" id="ib-status" role="status"></p>',
+      '<div class="ib-sec ib-sec-game">游戏设置</div>',
+      '<div class="ib-row" id="ib-game-vol" role="group" aria-label="音量"></div>',
+      '<div class="ib-row" id="ib-game-perf" role="group" aria-label="画质"></div>',
+      '<div class="ib-row" id="ib-game-toggle" role="group" aria-label="声音与横屏"></div>',
       '<div class="ib-foot">配色基于 AOSP17 动态色</div>'
     ].join('');
     document.body.appendChild(fab); document.body.appendChild(panel);
@@ -202,7 +213,106 @@
       } catch (e) { status('图片解析失败，换一张试试'); }
     }
     panel.__status = status;
+
+    /* ===== 游戏设置融合：代理驱动 iframe 内原有控件 =====
+     * 音量 volRange / 静音 btnMute / 画质 perfBtn / 横屏 rotBtn 都是游戏自己的控件，
+     * 这里只发事件、读状态；游戏侧存档、音效引擎、重绘逻辑一律不碰。 */
+    var PERF_ORDER = ['smooth', 'balanced', 'high', 'ultra'];
+    var PERF_LABEL = ['流畅', '均衡', '高清', '极致'];
+    var volBox = panel.querySelector('#ib-game-vol');
+    var perfBox = panel.querySelector('#ib-game-perf');
+    var toggleBox = panel.querySelector('#ib-game-toggle');
+
+    function gameDoc() {
+      if (!frame) return null;
+      try { return frame.contentDocument; } catch (e) { return null; }
+    }
+    /* 读游戏当前状态：全部来自游戏 DOM / 游戏自己的 localStorage 键 */
+    function gameState() {
+      var d = gameDoc();
+      if (!d || !d.documentElement) return null;
+      var v = d.getElementById('volRange'), mute = d.getElementById('icVol');
+      var perf = d.getElementById('perfBtn'), rot = d.getElementById('rotBtn');
+      var valEl = d.getElementById('volVal');
+      if (!v || !rot) return null;
+      var pk;
+      try { pk = localStorage.getItem('mogong_perf'); } catch (e) {}
+      var pi = PERF_ORDER.indexOf(pk);
+      if (pi < 0 && perf) {
+        var txt = perf.textContent || '';
+        for (var i = 0; i < PERF_LABEL.length; i++) if (txt.indexOf(PERF_LABEL[i]) >= 0) pi = i;
+      }
+      if (pi < 0) pi = 2;
+      return {
+        vol: parseInt(v.value, 10) || 0,
+        volText: valEl ? valEl.textContent : (v.value + '%'),
+        muted: mute ? !!mute.hidden : false,
+        perf: pi,
+        rot: rot.getAttribute('aria-pressed') === 'true'
+      };
+    }
+    /* 发事件到游戏控件：input / change / click，完全沿用游戏自己的处理链 */
+    function setGameVol(nv) {
+      var d = gameDoc(); if (!d) return;
+      var v = d.getElementById('volRange'); if (!v) return;
+      v.value = String(Math.max(0, Math.min(100, nv)));
+      v.dispatchEvent(new (d.defaultView.Event)('input', { bubbles: true }));
+      v.dispatchEvent(new (d.defaultView.Event)('change', { bubbles: true }));
+    }
+    function clickGame(id) {
+      var d = gameDoc(); if (!d) return;
+      var e = d.getElementById(id); if (e) e.click();
+    }
+    function choosePerf(target) {
+      var st = gameState(); if (!st) return;
+      /* perfBtn 只支持「循环下一档」；按 PERFS 原序补差次点击到目标档 */
+      var steps = (target - st.perf + PERF_ORDER.length) % PERF_ORDER.length;
+      for (var i = 0; i < steps; i++) clickGame('perfBtn');
+    }
+
+    function chip(label, aria) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'ib-chip'; b.textContent = label;
+      if (aria) b.setAttribute('aria-label', aria);
+      return b;
+    }
+    var volDown = chip('－', '音量减一档'), volUp = chip('＋', '音量加一档');
+    var volText = document.createElement('span'); volText.className = 'ib-game-val';
+    volDown.addEventListener('click', function () { var st = gameState(); if (st) setGameVol(st.vol - 10); });
+    volUp.addEventListener('click', function () { var st = gameState(); if (st) setGameVol(st.vol + 10); });
+    volBox.appendChild(volDown); volBox.appendChild(volText); volBox.appendChild(volUp);
+    PERF_LABEL.forEach(function (lab, i) {
+      var b = chip(lab, '画质 ' + lab); b.dataset.perf = PERF_ORDER[i];
+      b.addEventListener('click', function () { choosePerf(i); });
+      perfBox.appendChild(b);
+    });
+    var muteBtn = chip('静音', '声音开关');
+    muteBtn.addEventListener('click', function () { clickGame('btnMute'); });
+    var rotBtn = chip('横屏', '切换到横屏模式');
+    rotBtn.addEventListener('click', function () { clickGame('rotBtn'); });
+    toggleBox.appendChild(muteBtn); toggleBox.appendChild(rotBtn);
+
+    /* 渲染：状态一律来自游戏侧，面板不另存一份 */
+    renderGame = function () {
+      var st = gameState();
+      if (!st) {
+        volText.textContent = '—';
+        return;
+      }
+      volText.textContent = st.volText;
+      volDown.disabled = st.vol <= 0; volUp.disabled = st.vol >= 100;
+      perfBox.querySelectorAll('[data-perf]').forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b.dataset.perf === PERF_ORDER[st.perf]));
+      });
+      muteBtn.setAttribute('aria-pressed', String(st.muted));
+      muteBtn.textContent = st.muted ? '已静音' : '静音';
+      rotBtn.setAttribute('aria-pressed', String(st.rot));
+      rotBtn.textContent = st.rot ? '横屏 · 开' : '横屏';
+    };
   }
+
+  /* 由 buildPanel 注入的渲染函数；iframe load / 主题 render / storage 同步时调用 */
+  var renderGame = function () {};
 
   /* —— 贯穿：M3 角色 → iframe 内 12 个水墨变量 —— */
   var VAR_KEYS = ['--ink', '--ink-soft', '--paper', '--paper-2', '--seal', '--gold', '--bamboo',
@@ -266,6 +376,7 @@
     var meta = document.querySelector('meta[name="theme-color"]');
     if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta); }
     meta.content = t.surfaceContainer;
+    renderGame();
   }
 
   /* —— 面板渲染：三色拼盘（ColorOptionIconView 四象限，c0==c1 合上半）—— */
@@ -311,6 +422,7 @@
       var hex = (b.getAttribute('aria-label') || '').split(' ').pop();
       b.setAttribute('aria-pressed', String(hex.toLowerCase() === prefs.seed.toLowerCase()));
     });
+    renderGame();
   }
 
   function boot() {
@@ -319,6 +431,11 @@
     buildPanel(); shellVars(theme()); render();
     frame.addEventListener('load', apply);
     if (frame.contentDocument && frame.contentDocument.readyState === 'complete') apply();
+    /* 反向同步：iframe 与壳页同源，游戏写 mogong_* 会在壳页触发 storage。
+       只认游戏 4 个键，主题自己的 inkbow-theme-prefs-v1 不参与，避免两套偏好互相污染。 */
+    window.addEventListener('storage', function (e) {
+      if (e.key && e.key.indexOf('mogong_') === 0 && !document.querySelector('.ib-panel').hidden) renderGame();
+    });
     if (window.matchMedia) {
       var mq = matchMedia('(prefers-color-scheme: dark)');
       if (mq.addEventListener) mq.addEventListener('change', function () { if (prefs.light === 'auto') { apply(); render(); } });
@@ -327,7 +444,8 @@
       apply: apply,
       prefs: function () { return Object.assign({}, prefs); },
       set: function (patch) { Object.assign(prefs, patch); savePrefs(); apply(); render(); },
-      core: C
+      core: C,
+      gameSettings: function () { return { key: 'mogong_*', controls: ['volRange','btnMute','perfBtn','rotBtn'] }; }
     };
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

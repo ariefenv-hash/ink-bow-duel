@@ -3,7 +3,7 @@
   "entry": "https://y1tku8rpcaw1-d.space-z.ai/",
   "base_dir": "/",
   "file_count": 27,
-  "total_bytes": 4003336,
+  "total_bytes": 4011252,
   "files": {
     "index.html": {
       "source": "https://y1tku8rpcaw1-d.space-z.ai/",
@@ -157,8 +157,8 @@
     },
     "theme/inkbow-theme.js": {
       "source": "local:theme/inkbow-theme.js",
-      "bytes": 18197,
-      "sha256": "c8d46fd222fbcd344fe63aae0d552535fd4524f51dce8426d4ef55d074879334",
+      "bytes": 26113,
+      "sha256": "b7efd9f1a45461273d140b2ccb574aa01870dae7fc8bf9204f4c9c7f967f4b06",
       "kind": "js"
     },
     "favicon.svg": {
