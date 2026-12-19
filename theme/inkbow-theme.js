@@ -21,7 +21,7 @@
    * 取代原作暖米白 #f2ecdc / #e9e1cf / #d8d0bc 的奶油观感。
    * 这些色名只用于说明默认值，运行时不硬编码任何纸面色。 */
   var DEFAULT_SEED = '#334A4D';
-  var DEFAULTS = { seed: DEFAULT_SEED, variant: 'tonal_spot', light: 'auto' };
+  var DEFAULTS = { previewMode: 'three', seed: DEFAULT_SEED, variant: 'tonal_spot', light: 'auto' };
   var prefs = loadPrefs();
   var frame = null, styleEl = null, chipsEl = null, previewEl = null, statusEl = null;
 
@@ -29,7 +29,8 @@
     var saved = {};
     try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
     /* 旧版曾存 mode:'ink' 的静态色板开关，本版一律忽略，回到统一管线 */
-    return { seed: saved.seed || DEFAULTS.seed, variant: saved.variant || DEFAULTS.variant,
+    return { previewMode: saved.previewMode === 'four' ? 'four' : 'three',
+             seed: saved.seed || DEFAULTS.seed, variant: saved.variant || DEFAULTS.variant,
              light: saved.light || DEFAULTS.light };
   }
   function savePrefs() { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch (e) {} }
@@ -71,7 +72,8 @@
     'color:var(--ib-muted);cursor:pointer;text-align:center;margin:0 0 8px}',
     '.ib-drop.over{border-color:var(--ib-accent);color:var(--ib-ink)}',
     '.ib-drop input[type=file]{position:absolute;width:1px;height:1px;opacity:0}',
-    '.ib-preview{display:flex;align-items:center;gap:12px;margin:0 0 16px}',
+    '.ib-preview{display:flex;align-items:center;gap:12px;margin:0 0 8px}',
+    '.ib-view{margin:0 0 16px;gap:6px}',
     '.ib-preview svg{width:44px;height:44px;flex:none;border-radius:50%}',
     '.ib-meta{font-size:11px;line-height:1.6;color:var(--ib-muted);letter-spacing:.04em}',
     '.ib-status{font-size:11px;line-height:1.5;color:var(--ib-muted);min-height:1.5em;margin:0}',
@@ -105,13 +107,14 @@
       '<button class="ib-close" type="button" aria-label="关闭">×</button></div>',
       '<div class="ib-preview"><span id="ib-preview"></span>',
       '<div class="ib-meta" id="ib-meta"></div></div>',
+      '<div class="ib-row ib-view" id="ib-view" role="group" aria-label="拼盘查看"></div>',
       '<div class="ib-sec">配色方案</div><div class="ib-row" id="ib-variants" role="group" aria-label="配色方案"></div>',
       '<div class="ib-sec">明暗</div><div class="ib-row" id="ib-light" role="group" aria-label="明暗"></div>',
       '<div class="ib-sec">从图片取色</div>',
       '<label class="ib-drop" id="ib-drop">点选或拖入图片 · 仅本地解析<input type="file" accept="image/*" aria-label="上传图片取色"></label>',
       '<div class="ib-row" id="ib-seeds" role="group" aria-label="图片候选种子"></div>',
       '<p class="ib-status" id="ib-status" role="status"></p>',
-      '<div class="ib-foot">AOSP17 动态色 · 本地取色 · 默认月白黛青</div>'
+      '<div class="ib-foot">配色基于 AOSP17 动态色</div>'
     ].join('');
     document.body.appendChild(fab); document.body.appendChild(panel);
     previewEl = panel.querySelector('#ib-preview');
@@ -146,6 +149,16 @@
       savePrefs(); apply(); render(); panel.querySelector('#ib-status').textContent = '已恢复默认配置色';
     });
     box.appendChild(reset);
+    var viewBox = panel.querySelector('#ib-view');
+    [['three', '三色拼盘'], ['four', '完整四色']].forEach(function (p) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'ib-chip';
+      b.textContent = p[1]; b.dataset.view = p[0];
+      b.addEventListener('click', function () {
+        prefs.previewMode = p[0]; savePrefs(); render();
+        panel.querySelector('#ib-status').textContent = p[0] === 'four' ? '已切至完整四色查看' : '已回到三色拼盘';
+      });
+      viewBox.appendChild(b);
+    });
     /* 明暗三档 */
     [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']].forEach(function (p) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'ib-chip';
@@ -256,6 +269,19 @@
   }
 
   /* —— 面板渲染：三色拼盘（ColorOptionIconView 四象限，c0==c1 合上半）—— */
+  /* 拼盘查看态：默认三色（ColorProviderUtil getLight/DarkThreeColorPreview，c0==c1 合上半）；
+     完整四色态把浅/深两套真源 accent1 分列四象限，c2 / a3 同源于真源，
+     不是自造拆色，也不是未纳入的 getPresetColorPreview（其数据源为 stub APK）。 */
+  function previewColors() {
+    var style = C.THEME_STYLE_SPECS[prefs.variant] ? prefs.variant : 'tonal_spot';
+    var light = C.buildSchemePreviewColors(prefs.seed, style, false).colors;
+    if (prefs.previewMode !== 'four') {
+      return isDark() ? C.buildSchemePreviewColors(prefs.seed, style, true).colors : light;
+    }
+    var dark = C.buildSchemePreviewColors(prefs.seed, style, true).colors;
+    return [light[0], dark[0], light[2], light[3]];
+  }
+
   function previewSVG(colors) {
     var c = colors;
     return '<svg viewBox="0 0 40 40" aria-hidden="true">' +
@@ -267,12 +293,14 @@
   function render() {
     var d = isDark(), t = theme();
     var style = C.THEME_STYLE_SPECS[prefs.variant] ? prefs.variant : 'tonal_spot';
-    var p = C.buildSchemePreviewColors(prefs.seed, style, d);
-    previewEl.innerHTML = previewSVG(p.colors);
+    previewEl.innerHTML = previewSVG(previewColors());
     var meta = document.querySelector('#ib-meta');
     if (meta) meta.textContent =
       C.SCHEME_VARIANTS.filter(function (v) { return v.id === prefs.variant; })[0].name +
       ' · ' + prefs.seed + ' · ' + (d ? '深色' : '浅色') + ' · 主色 ' + t.primary;
+    document.querySelectorAll('[data-view]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.view === (prefs.previewMode || 'three')));
+    });
     document.querySelectorAll('[data-variant]').forEach(function (b) {
       b.setAttribute('aria-pressed', String(b.dataset.variant === prefs.variant));
     });
