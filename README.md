@@ -60,3 +60,24 @@
 - `gh-pages` 根目录含 `.nojekyll`，避免 Jekyll 忽略 `_next/` 等下划线目录。
 - 验证：无头 Chromium 载入镜像，资源全部命中、零未捕获异常；
   无头环境没有 WebGL 时 3D 画面会提示换浏览器，手机/桌面真机正常。
+
+## 设置融合（2026-12-19 阶段 5）
+
+此前主题层是**外挂式 iframe override**：只注入 12 个水墨变量与 `ib-theme-override`
+覆盖规则，游戏原有设置（音量 / 静音 / 画质 / 横屏）散在游戏内，主题面板独立 `ib-*` 体系，
+两套 `localStorage` 键互不往来。现通过 `theme/inkbow-theme.js` 的「游戏设置」分区融合：
+
+- **一处可见**：面板内收纳音量（－/值/＋）、画质四档（流畅/均衡/高清/极致）、静音、横屏，
+  状态一律读游戏 DOM / 游戏的 `mogong_*` 键，面板不另存一份。
+- **代理驱动**：只向 iframe 内原有控件发 `input` / `change` / `click` 事件
+  （`#volRange` / `#btnMute` / `#perfBtn` / `#rotBtn`）；游戏侧存档、音效引擎、
+  `setPerf` / `applyRot` 重绘逻辑完全不碰。画质按 `PERFS` 原序补差次点击直达目标档。
+- **双向同步**：iframe 与壳页同源，游戏写 `mogong_*` 会在壳页触发 `storage` 事件，
+  面板打开时自动重读游戏态；换主题只改 `inkbow-theme-prefs-v1`，游戏 4 键一字不动。
+- **守住既有口径**：不引入 M3 switch / slider 组件（「墨弓例外」仍成立），全部复用 `ib-chip`；
+  不新增存储键、不改 2.4MB 游戏本体与 24 个镜像文件；面板 foot 仍是单项说明，无 `·` 罗列。
+- `mirror_site.py` 的 `inject_theme()` 从本仓 `theme/` 目录注入主题层，
+  故 main 源与 `site/theme/` 副本须同步修改，否则下次自动重抓会覆盖融合层。
+
+验收：`check_inkbow_fusion.py` 21 项（检查）+ `check_inkbow_fused.py` 50 项（落地）ALL PASS，
+既有 `inkbow/check.py` 80 项与跨仓回归不回退。
